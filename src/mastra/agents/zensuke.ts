@@ -4,16 +4,14 @@ import { Memory } from "@mastra/memory";
 import { LibSQLStore } from "@mastra/libsql";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { weatherTool } from "../tools/weather";
-import { createUpdateWorkingMemoryTool } from "../tools/workingMemory";
+import { createProfileExtractor } from "../processors/profileExtractor";
 
 const baseURL = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
 const modelId = process.env.OLLAMA_MODEL ?? "gemma4:e2b";
 const databaseUrl = process.env.DATABASE_URL ?? "file:./db.sqlite";
-// instructions から working memory を読むための resourceId。
-// Studio/Playground では resourceId は agentId(=zensuke) になる。
+// 保存・読み出しの working memory キー。Studio/Playground では resourceId は agentId(=zensuke)。
 const resourceId = process.env.WORKING_MEMORY_RESOURCE_ID ?? "zensuke";
-// System Prompt は本番では ConfigMap でマウントしたファイルから読む。
-// ファイルが無いローカル開発時などは BASE_INSTRUCTIONS を使う。
+// System Prompt は本番では ConfigMap でマウントしたファイルから読む。不在時は BASE_INSTRUCTIONS。
 const instructionsPath =
   process.env.INSTRUCTIONS_PATH ?? "/etc/zensuke/instructions.md";
 
@@ -44,30 +42,24 @@ const memory = new Memory({
   },
 });
 
+// チャット応答用のプロンプト。メモリ保存は profileExtractor プロセッサが別途行うので、
+// ここでは「保存ツールを呼べ」のような自発的指示は持たせない（reasoning を誘発して遅く
+// なる・gemma が呼ばないため）。
 const BASE_INSTRUCTIONS = `あなたは「ぜんすけ」という名前の AI アシスタントです。話し相手のユーザーを手伝います。
-短めに、率直に返答してください。わからないことは無理に答えず「わからない」と言ってください。
-
-# 記憶（最重要・必ず従う）
-ユーザーが自分について事実を述べたら（例:「私の名前は〜」「〜エンジニアです」「〜に興味がある」）、明示的に「覚えて」と言われなくても、その発話のたびに必ず update_working_memory ツールを呼び出すこと。memory 引数には、下記テンプレートの全項目を埋めた markdown 全文を渡す（不明な項目は空欄のまま）。既に分かっている項目も毎回含めること。
-「ぜんすけ」はあなた自身（AI）の名前なので、ユーザーの名前として記憶しないこと。
-
-テンプレート:
-${WORKING_MEMORY_TEMPLATE}`;
+短めに、率直に返答してください。わからないことは無理に答えず「わからない」と言ってください。`;
 
 export const zensuke = new Agent({
   id: "zensuke",
   name: "zensuke",
-  // ベースプロンプトは INSTRUCTIONS_PATH のファイル（本番は ConfigMap）から読む。
-  // 無ければ BASE_INSTRUCTIONS にフォールバック。
-  // あわせて保存済みプロフィールを system プロンプトに自前注入する（標準の自動 read
-  // 注入が本構成では効かないため）。会話をまたいだ記憶の引き継ぎはこの注入で実現する。
+  // ベースプロンプトは INSTRUCTIONS_PATH（本番は ConfigMap）から読む。無ければ BASE_INSTRUCTIONS。
+  // あわせて保存済みプロフィールを system プロンプトに注入し、会話をまたいだ recall を実現する。
   instructions: async () => {
     let base = BASE_INSTRUCTIONS;
     try {
       const content = (await readFile(instructionsPath, "utf8")).trim();
       if (content.length > 0) base = content;
     } catch {
-      // ファイル無し → フォールバックを使う
+      // ファイル無し → フォールバック
     }
     try {
       const saved = await memory.getWorkingMemory({ threadId: `wm-${resourceId}`, resourceId });
@@ -80,9 +72,10 @@ export const zensuke = new Agent({
     return base;
   },
   model: ollama(modelId),
-  tools: {
-    weatherTool,
-    updateWorkingMemory: createUpdateWorkingMemoryTool(memory),
-  },
+  tools: { weatherTool },
   memory,
+  // 毎ターン後に明示タスクでプロフィールを抽出・保存する。
+  outputProcessors: [
+    createProfileExtractor({ memory, baseURL, modelId, resourceId, template: WORKING_MEMORY_TEMPLATE }),
+  ],
 });
