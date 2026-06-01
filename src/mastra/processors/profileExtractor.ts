@@ -28,22 +28,50 @@ export function createProfileExtractor(opts: {
         const messages: any[] = Array.isArray(args?.messages) ? args.messages : [];
         const lastUser = [...messages].reverse().find((m) => m?.role === "user");
         const text = extractText(lastUser);
-        if (text && args?.state) args.state.userText = text;
+        // 自己情報を含みそうな発言のときだけ抽出対象にする。
+        // 挨拶・質問・お礼などでは抽出を走らせず、node5 への余計な負荷を避ける
+        // （毎ターン抽出すると単一 Pi の ollama でチャットと競合して遅くなる）。
+        if (text && looksLikeSelfInfo(text) && args?.state) args.state.userText = text;
       } catch {
         // 失敗してもチャットは続行
       }
       return args.messages;
     },
-    async processOutputResult(args: any) {
+    processOutputResult(args: any) {
       const userText: string = args?.state?.userText ?? "";
-      try {
-        if (!userText) return args.messages;
+      // 抽出・保存は await しない（fire-and-forget）。チャット応答の速度を
+      // 落とさないため。mastra-server は常駐プロセスなので裏で完了する。
+      if (userText) {
+        void extractAndSave({ memory, baseURL, modelId, resourceId, template }, userText);
+      }
+      return args.messages;
+    },
+  };
+}
 
-        const current =
-          (await memory.getWorkingMemory({ threadId: `wm-${resourceId}`, resourceId })) ||
-          template;
+// ユーザーが「自分について」述べていそうかの簡易判定。挨拶・質問・お礼などは
+// 抽出をスキップして node5 への負荷とチャットとの競合を避ける。
+function looksLikeSelfInfo(text: string): boolean {
+  return /(私|僕|俺|自分|わたし|ぼく|おれ|名前|呼ん|好き|嫌い|苦手|得意|興味|趣味|関心|仕事|職|専門|エンジニア|デザイナー|住ん|出身|やってる|触って|作って|使って|勉強|担当)/.test(
+    text,
+  );
+}
 
-        const system = `あなたはユーザープロフィールの抽出・更新器です。「現在のプロフィール」とユーザーの発言を読み、更新後のプロフィール markdown を出力してください。
+// 同一 resource で抽出が同時多重に走らないようにする（ollama 競合の緩和）。
+const inFlight = new Set<string>();
+
+async function extractAndSave(
+  opts: { memory: Memory; baseURL: string; modelId: string; resourceId: string; template: string },
+  userText: string,
+): Promise<void> {
+  const { memory, baseURL, modelId, resourceId, template } = opts;
+  if (inFlight.has(resourceId)) return;
+  inFlight.add(resourceId);
+  try {
+    const current =
+      (await memory.getWorkingMemory({ threadId: `wm-${resourceId}`, resourceId })) || template;
+
+    const system = `あなたはユーザープロフィールの抽出・更新器です。「現在のプロフィール」とユーザーの発言を読み、更新後のプロフィール markdown を出力してください。
 - ユーザーが自分について述べた事実（名前・職種・興味関心・コミュニケーションの好み・進行中のこと）があれば該当項目を更新する。
 - 新しい情報が無ければ現在のプロフィールをそのまま出力する。
 - 「ぜんすけ」は AI 自身の名前なので、ユーザーの名前として記録しない。
@@ -52,36 +80,35 @@ export function createProfileExtractor(opts: {
 現在のプロフィール:
 ${current}`;
 
-        const res = await fetch(`${baseURL}/v1/chat/completions`, {
-          method: "POST",
-          headers: { Authorization: "Bearer ollama", "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: modelId,
-            reasoning_effort: "none",
-            messages: [
-              { role: "system", content: system },
-              { role: "user", content: userText },
-            ],
-          }),
-        });
-        if (!res.ok) return args.messages;
-        const data: any = await res.json();
-        const out: string = data?.choices?.[0]?.message?.content ?? "";
+    const res = await fetch(`${baseURL}/v1/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: "Bearer ollama", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: modelId,
+        reasoning_effort: "none",
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: userText },
+        ],
+      }),
+    });
+    if (!res.ok) return;
+    const data: any = await res.json();
+    const out: string = data?.choices?.[0]?.message?.content ?? "";
 
-        const profile = extractProfileBlock(out);
-        if (profile && hasAnyValue(profile)) {
-          await memory.updateWorkingMemory({
-            threadId: `wm-${resourceId}`,
-            resourceId,
-            workingMemory: profile,
-          });
-        }
-      } catch {
-        // 抽出/保存に失敗してもチャット応答は壊さない
-      }
-      return args.messages;
-    },
-  };
+    const profile = extractProfileBlock(out);
+    if (profile && hasAnyValue(profile)) {
+      await memory.updateWorkingMemory({
+        threadId: `wm-${resourceId}`,
+        resourceId,
+        workingMemory: profile,
+      });
+    }
+  } catch {
+    // 抽出/保存に失敗してもチャットには影響させない
+  } finally {
+    inFlight.delete(resourceId);
+  }
 }
 
 function extractText(message: any): string {
