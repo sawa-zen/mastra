@@ -21,12 +21,23 @@ export function createProfileExtractor(opts: {
 
   return {
     id: "profile-extractor",
-    async processOutputResult({ messages }: { messages: any[] }) {
+    // 生成前にユーザー発言を state へ退避（processOutputResult の messages には
+    // アシスタント出力しか入らないため）。
+    processInput(args: any) {
       try {
-        // 直近のユーザー発言を取り出す
+        const messages: any[] = Array.isArray(args?.messages) ? args.messages : [];
         const lastUser = [...messages].reverse().find((m) => m?.role === "user");
-        const userText = extractText(lastUser);
-        if (!userText) return messages;
+        const text = extractText(lastUser);
+        if (text && args?.state) args.state.userText = text;
+      } catch {
+        // 失敗してもチャットは続行
+      }
+      return args.messages;
+    },
+    async processOutputResult(args: any) {
+      const userText: string = args?.state?.userText ?? "";
+      try {
+        if (!userText) return args.messages;
 
         const current =
           (await memory.getWorkingMemory({ threadId: `wm-${resourceId}`, resourceId })) ||
@@ -53,7 +64,7 @@ ${current}`;
             ],
           }),
         });
-        if (!res.ok) return messages;
+        if (!res.ok) return args.messages;
         const data: any = await res.json();
         const out: string = data?.choices?.[0]?.message?.content ?? "";
 
@@ -68,7 +79,7 @@ ${current}`;
       } catch {
         // 抽出/保存に失敗してもチャット応答は壊さない
       }
-      return messages;
+      return args.messages;
     },
   };
 }

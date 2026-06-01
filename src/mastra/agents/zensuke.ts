@@ -25,10 +25,25 @@ const WORKING_MEMORY_TEMPLATE = `# ユーザープロフィール
 
 // ollama-ai-provider-v2 は Mastra 経由だと tool calling が通らないため、ollama の
 // OpenAI 互換エンドポイント(/v1)を標準の OpenAI 互換プロバイダ経由で使う。
+// gemma4 は /v1 既定で reasoning(thinking) が有効になり、チャット応答が極端に遅く
+// なる（数十秒〜）。チャットはツールを呼ばない（保存は profileExtractor 担当）ので、
+// 全リクエストに reasoning_effort:none を注入して thinking を切り、高速化する。
 const ollama = createOpenAICompatible({
   name: "ollama",
   baseURL: `${baseURL}/v1`,
   apiKey: "ollama",
+  fetch: async (url: any, options: any) => {
+    if (options?.body && typeof options.body === "string") {
+      try {
+        const body = JSON.parse(options.body);
+        body.reasoning_effort = "none";
+        options = { ...options, body: JSON.stringify(body) };
+      } catch {
+        // JSON でなければそのまま
+      }
+    }
+    return fetch(url, options);
+  },
 });
 
 const memory = new Memory({
@@ -47,6 +62,14 @@ const memory = new Memory({
 // なる・gemma が呼ばないため）。
 const BASE_INSTRUCTIONS = `あなたは「ぜんすけ」という名前の AI アシスタントです。話し相手のユーザーを手伝います。
 短めに、率直に返答してください。わからないことは無理に答えず「わからない」と言ってください。`;
+
+const profileExtractor = createProfileExtractor({
+  memory,
+  baseURL,
+  modelId,
+  resourceId,
+  template: WORKING_MEMORY_TEMPLATE,
+});
 
 export const zensuke = new Agent({
   id: "zensuke",
@@ -74,8 +97,9 @@ export const zensuke = new Agent({
   model: ollama(modelId),
   tools: { weatherTool },
   memory,
-  // 毎ターン後に明示タスクでプロフィールを抽出・保存する。
-  outputProcessors: [
-    createProfileExtractor({ memory, baseURL, modelId, resourceId, template: WORKING_MEMORY_TEMPLATE }),
-  ],
+  // 同じインスタンスを input/output 両方に登録する。
+  // processInput でユーザー発言を state に退避し、processOutputResult で
+  // 明示タスク（reasoning_effort:none）でプロフィールを抽出・保存する。
+  inputProcessors: [profileExtractor],
+  outputProcessors: [profileExtractor],
 });
