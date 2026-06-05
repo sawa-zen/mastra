@@ -63,13 +63,29 @@ const memory = new Memory({
 // なる・gemma が呼ばないため）。
 const BASE_INSTRUCTIONS = `あなたは「ぜんすけ」という名前の AI アシスタントです。話し相手のユーザーを手伝います。
 短めに、率直に返答してください。わからないことは無理に答えず「わからない」と言ってください。
-最新の情報・ニュース・自分の知らない事柄を聞かれたら、推測せず web 検索ツール（DuckDuckGo）を使って調べてください。`;
+最新の情報・ニュース・自分の知らない事柄を聞かれたら、推測せず web 検索ツール（DuckDuckGo）を使って調べてください。
+Sentry のエラー・Issue・プロジェクト・自分のアカウントについて聞かれたら、Sentry ツールを使って調べてください。`;
 
-// DuckDuckGo MCP サーバーから web 検索ツールを取得する（ESM のトップレベル await）。
+// MCP サーバーからツールを取得する（ESM のトップレベル await）。
+// Sentry は多数のツールを公開するが、小型モデル(gemma)のツール選択精度を守るため、
+// 読み取り系のコアツールだけに絞り込む（namespace は `sentry_` 前置）。
 // 取得に失敗しても agent 自体は起動できるよう、失敗時は空ツールにフォールバックする。
+// 読み取り系のコアツールだけに絞る。org は SENTRY_ORG_SLUG で固定する前提
+// （Internal Integration トークンは org を列挙できないため find_organizations は外す）。
+const SENTRY_ALLOWLIST = new Set([
+  "sentry_whoami",
+  "sentry_find_projects",
+  "sentry_search_issues",
+  "sentry_search_issue_events",
+]);
 let mcpTools: Record<string, unknown> = {};
 try {
-  mcpTools = await mcp.listTools();
+  const all = await mcp.listTools();
+  mcpTools = Object.fromEntries(
+    Object.entries(all).filter(
+      ([key]) => !key.startsWith("sentry_") || SENTRY_ALLOWLIST.has(key),
+    ),
+  );
 } catch (e) {
   console.error("[zensuke] MCP ツールの取得に失敗しました:", e);
 }

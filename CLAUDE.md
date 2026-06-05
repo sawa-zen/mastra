@@ -52,3 +52,6 @@ Mastra ランタイム。`src/mastra/index.ts` がエントリで `Mastra` イ�
 | `DATABASE_URL` | `file:./db.sqlite` | libsql(SQLite) の保存先 |
 | `INSTRUCTIONS_PATH` | `/etc/zensuke/instructions.md` | zensuke の System Prompt ファイル。本番は ConfigMap でマウント。不在時はコード内のフォールバックを使う |
 | `PORT` | `4111` | リッスンポート |
+| `SENTRY_ACCESS_TOKEN` | （未設定） | 設定すると `src/mastra/mcp.ts` が Sentry MCP サーバーを起動し、zensuke に read-only ツールを絞って渡す。未設定なら Sentry ツールは無効。トークンは Internal Integration（組織所有・非ユーザー）の read-only スコープ推奨（org:read / project:read / event:read）。本番は larmia-k8s の Secret で注入 |
+| `SENTRY_ORG_SLUG` | （未設定） | 対象 org の slug。`--organization-slug` で固定。Internal Integration トークンは org を列挙できない（`find_organizations` が空）ため、これを設定すると `find_projects` / `search_issues` 等が org 指定なしで動く |
+| `SENTRY_HOST` | （未設定） | self-hosted Sentry のホスト。SaaS(sentry.io) では不要。設定時のみ `--host` で渡す |
