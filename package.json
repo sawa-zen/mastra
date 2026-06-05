@@ -13,6 +13,7 @@
     "@ai-sdk/openai-compatible": "^2.0.48",
     "@mastra/core": "latest",
     "@mastra/libsql": "latest",
+    "@mastra/mcp": "^1.9.1",
     "@mastra/memory": "latest",
     "mastra": "latest",
     "ollama-ai-provider-v2": "latest",
