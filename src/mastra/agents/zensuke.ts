@@ -32,6 +32,12 @@ const memory = new Memory({
       enabled: true,
       scope: "resource",
       template: WORKING_MEMORY_TEMPLATE,
+      // 組み込みの working memory 更新ツール (updateWorkingMemory) と長い指示
+      // (~1300 文字) を無効化し、読み取り専用の短い指示だけにする。
+      // プロフィール更新は profileExtractor (コード側) が updateWorkingMemory API
+      // を直接呼んで行う。Pi ではプロンプト prefill が 10 tok/s しか出ないため、
+      // 約 600 トークンの削減がチャットの体感遅延 (prefill ~2 分) に直結する。
+      agentManaged: false,
     },
   },
 });
@@ -66,7 +72,8 @@ export const zensuke = new Agent({
   id: "zensuke",
   name: "zensuke",
   // ベースプロンプトは INSTRUCTIONS_PATH（本番は ConfigMap）から読む。無ければ BASE_INSTRUCTIONS。
-  // あわせて保存済みプロフィールを system プロンプトに注入し、会話をまたいだ recall を実現する。
+  // 保存済みプロフィール (working memory) は Mastra のメモリ機構が読み取り専用指示
+  // (agentManaged: false) として system に注入するので、ここでは追加しない。
   instructions: async () => {
     let base = BASE_INSTRUCTIONS;
     try {
@@ -74,14 +81,6 @@ export const zensuke = new Agent({
       if (content.length > 0) base = content;
     } catch {
       // ファイル無し → フォールバック
-    }
-    try {
-      const saved = await memory.getWorkingMemory({ threadId: `wm-${resourceId}`, resourceId });
-      if (saved && saved.trim()) {
-        return `${base}\n\n# 現在記憶しているユーザー情報\n${saved.trim()}`;
-      }
-    } catch {
-      // 読めなければベースのみ
     }
     return base;
   },

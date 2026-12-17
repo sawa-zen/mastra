@@ -26,7 +26,11 @@ export function createProfileExtractor(opts: {
     processInput(args: any) {
       try {
         const messages: any[] = Array.isArray(args?.messages) ? args.messages : [];
-        const lastUser = [...messages].reverse().find((m) => m?.role === "user");
+        // Mastra 1.89+ ではユーザー入力メッセージの role が "signal" になる
+        // (旧: "user")。どちらも受け付ける。
+        const lastUser = [...messages]
+          .reverse()
+          .find((m) => m?.role === "user" || m?.role === "signal");
         const text = extractText(lastUser);
         // 自己情報を含みそうな発言のときだけ抽出対象にする。
         // 挨拶・質問・お礼などでは抽出を走らせず、node5 への余計な負荷を避ける
