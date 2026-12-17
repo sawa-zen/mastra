@@ -2,11 +2,11 @@ import { readFile } from "node:fs/promises";
 import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
 import { LibSQLStore } from "@mastra/libsql";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { weatherTool } from "../tools/weather";
 import { webSearchTool } from "../tools/webSearch";
 import { mcp } from "../mcp";
 import { createProfileExtractor } from "../processors/profileExtractor";
+import { ollamaModelRouterId } from "../gateways/ollama";
 
 const baseURL = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
 const modelId = process.env.OLLAMA_MODEL ?? "gemma4:e2b";
@@ -24,29 +24,6 @@ const WORKING_MEMORY_TEMPLATE = `# ユーザープロフィール
 - **コミュニケーションの好み**:
 - **進行中のこと**:
 `;
-
-// ollama-ai-provider-v2 は Mastra 経由だと tool calling が通らないため、ollama の
-// OpenAI 互換エンドポイント(/v1)を標準の OpenAI 互換プロバイダ経由で使う。
-// gemma4 は /v1 既定で reasoning(thinking) が有効になり、チャット応答が極端に遅く
-// なる（数十秒〜）。チャットはツールを呼ばない（保存は profileExtractor 担当）ので、
-// 全リクエストに reasoning_effort:none を注入して thinking を切り、高速化する。
-const ollama = createOpenAICompatible({
-  name: "ollama",
-  baseURL: `${baseURL}/v1`,
-  apiKey: "ollama",
-  fetch: async (url: any, options: any) => {
-    if (options?.body && typeof options.body === "string") {
-      try {
-        const body = JSON.parse(options.body);
-        body.reasoning_effort = "none";
-        options = { ...options, body: JSON.stringify(body) };
-      } catch {
-        // JSON でなければそのまま
-      }
-    }
-    return fetch(url, options);
-  },
-});
 
 const memory = new Memory({
   storage: new LibSQLStore({ id: "zensuke-memory", url: databaseUrl }),
@@ -108,7 +85,7 @@ export const zensuke = new Agent({
     }
     return base;
   },
-  model: ollama(modelId),
+  model: ollamaModelRouterId,
   tools: { weatherTool, webSearchTool, ...mcpTools },
   memory,
   // 同じインスタンスを input/output 両方に登録する。
