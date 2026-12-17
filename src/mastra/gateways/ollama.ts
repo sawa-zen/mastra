@@ -1,8 +1,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { MastraModelGateway, type ProviderConfig } from "@mastra/core/llm";
 
-export const OLLAMA_GATEWAY_ID = "ollama-local";
-export const OLLAMA_PROVIDER_ID = "ollama";
+export const OLLAMA_GATEWAY_ID = "ollama";
 
 const baseURL = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
 const modelId = process.env.OLLAMA_MODEL ?? "gemma4:e2b";
@@ -13,7 +12,7 @@ const modelId = process.env.OLLAMA_MODEL ?? "gemma4:e2b";
 // 極端に遅くなるので、全リクエストに reasoning_effort: "none" を注入して thinking を切る。
 function createOllamaProvider(apiKey: string) {
   return createOpenAICompatible({
-    name: OLLAMA_PROVIDER_ID,
+    name: OLLAMA_GATEWAY_ID,
     baseURL: `${baseURL}/v1`,
     apiKey: apiKey || "ollama",
     fetch: async (url: any, options: any) => {
@@ -33,16 +32,18 @@ function createOllamaProvider(apiKey: string) {
 
 // Studio のモデルピッカーに Ollama を表示するためのカスタム gateway。
 // createOpenAICompatible の model インスタンスを Agent に直接渡すだけだと
-// Mastra の model registry に載らず、Studio でモデルを選択できない
-// (provider 一覧が組み込みプロバイダだけになる)。
-// 登録するとモデル ID は `ollama-local/ollama/<model>` の形式になる。
+// Mastra の model registry に載らず、Studio でモデルを選択できない。
+// providerId を gateway id と同一 ("ollama") にすると、provider 一覧の id が
+// "ollama" 単体になり、モデル router ID も "ollama/<model>" の 2 パーツ形式になる。
+// (providerId を変えると id が "gateway/provider" になり、Studio の agent.provider
+//  (= gateway id) との突き合わせが外れてモデルピッカーが空になる)
 export class OllamaGateway extends MastraModelGateway {
   readonly id = OLLAMA_GATEWAY_ID;
   readonly name = "Ollama (local)";
 
   async fetchProviders(): Promise<Record<string, ProviderConfig>> {
     return {
-      [OLLAMA_PROVIDER_ID]: {
+      [this.id]: {
         name: "Ollama",
         models: [modelId],
         // connected 判定はこの環境変数が設定されているかで行われる
@@ -70,4 +71,4 @@ export class OllamaGateway extends MastraModelGateway {
   }
 }
 
-export const ollamaModelRouterId = `${OLLAMA_GATEWAY_ID}/${OLLAMA_PROVIDER_ID}/${modelId}`;
+export const ollamaModelRouterId = `${OLLAMA_GATEWAY_ID}/${modelId}`;
