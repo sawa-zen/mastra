@@ -28,6 +28,12 @@ const WORKING_MEMORY_TEMPLATE = `# ユーザープロフィール
 const memory = new Memory({
   storage: new LibSQLStore({ id: "zensuke-memory", url: databaseUrl }),
   options: {
+    // 会話履歴: 既定は件数 10 のみ (5 往復)。件数上限を 30 に緩めつつ、
+    // トークン予算 (system + history + current turn) 5500 を超えたら古い順に
+    // トリムする。Ollama の num_ctx=8192 に対して生成分 ~2700 トークンの余白を
+    // 残す設定。長文でも溢れず、短い会話なら 5 往復より長く文脈を保持できる。
+    lastMessages: 30,
+    messageHistory: { maxTokens: 5500 },
     workingMemory: {
       enabled: true,
       scope: "resource",
