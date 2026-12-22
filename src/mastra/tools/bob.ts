@@ -12,7 +12,7 @@ const BOB_URL = process.env.BOB_URL ?? "http://bob.bob.svc.cluster.local:8080";
 export const bobSpecTool = createTool({
   id: "bob-spec",
   description:
-    "3D モデリングツール Bob の言語仕様 (bob spec) を取得する。3D モデル・3D プリント用の形状を作る前に呼ぶ。",
+    "3D モデリングツール Bob の言語仕様 (bob spec) を取得する。bob-eval がエラーになり書き方が分からないときだけ呼ぶ (通常は呼ばなくてよい)。",
   inputSchema: z.object({}),
   outputSchema: z.object({ spec: z.string() }),
   execute: async () => {
@@ -59,7 +59,21 @@ export const bobEvalTool = createTool({
     return {
       ok: !!data.result.ok,
       error: data.result.error,
-      parts: data.result.parts,
+      // 部品ごとの全フィールド (bbox 等) を返すと 4B の 8192 コンテキストを
+      // 圧迫するため、判定に必要な最小限だけに絞って返す。
+      parts: data.result.parts
+        ? Object.fromEntries(
+            Object.entries(data.result.parts).map(([name, p]: [string, any]) => [
+              name,
+              {
+                watertight: p?.watertight,
+                faces: p?.faces,
+                volume: p?.volume,
+                ...(p?.error ? { error: p.error } : {}),
+              },
+            ]),
+          )
+        : undefined,
       warnings: data.result.warnings,
     };
   },
