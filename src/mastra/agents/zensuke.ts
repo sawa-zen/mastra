@@ -4,7 +4,6 @@ import { Memory } from "@mastra/memory";
 import { LibSQLStore } from "@mastra/libsql";
 import { weatherTool } from "../tools/weather";
 import { webSearchTool } from "../tools/webSearch";
-import { bobSpecTool, bobEvalTool } from "../tools/bob";
 import { mcp } from "../mcp";
 import { createProfileExtractor } from "../processors/profileExtractor";
 import { ollamaModelRouterId } from "../gateways/ollama";
@@ -92,7 +91,7 @@ export const zensuke = new Agent({
     return base;
   },
   model: ollamaModelRouterId,
-  tools: { weatherTool, webSearchTool, bobSpecTool, bobEvalTool, ...mcpTools },
+  tools: { weatherTool, webSearchTool, ...mcpTools },
   memory,
   // 同じインスタンスを input/output 両方に登録する。
   // processInput でユーザー発言を state に退避し、processOutputResult で
